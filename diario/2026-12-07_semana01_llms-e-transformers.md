@@ -12,8 +12,8 @@
 
 | Dia | Data | Foco | Tempo | Status |
 |---|---|---|---|---|
-| Dia 1 | 07/12 Dom | Machine Learning essencial + intro a Transformers | 1h30 | ⬜ |
-| Dia 2 | 08/12 Seg | Tokens, embeddings, context window e atenção | 1h30 | ⬜ |
+| Dia 1 | 07/12 Dom | Machine Learning essencial + intro a Transformers | 1h30 | ✅ |
+| Dia 2 | 08/12 Seg | Tokens, embeddings, context window e atenção | 1h30 | ✅ |
 | Dia 3 | 09/12 Ter | Treinamento × inferência + parâmetros de geração | 1h30 | ⬜ |
 | Dia 4 | 10/12 Qua | Limitações, alucinações + exercício da semana | 2h | ⬜ |
 | Dia 5 | 11/12 Qui | Projeto Java LLM Gateway + revisão e autoavaliação | 1h30 | ⬜ |
@@ -202,18 +202,142 @@ O conhecimento nos pesos tem **data de corte** e não sabe sobre documentos exte
 **Data:** 08/12/2026 · 1h30
 
 ### Tópicos
-- [ ] Tokenização: como texto vira números (BPE, WordPiece)
-- [ ] Embeddings: representação vetorial de tokens
-- [ ] Self-attention e multi-head attention
-- [ ] Context window: o que cabe e o que não cabe no modelo
+- [x] Tokenização: como texto vira números (BPE, WordPiece)
+- [x] Embeddings: representação vetorial de tokens
+- [x] Self-attention e multi-head attention
+- [x] Context window: o que cabe e o que não cabe no modelo
 
 ### Notas
 
-<!-- Suas anotações aqui -->
+#### Tokenização
+
+Modelos só entendem números. Tokenização é a etapa que converte texto em IDs — uma tabela criada antes do treinamento e que nunca muda.
+
+Em vez de mapear letra por letra, usa-se pedaços de palavras frequentes. Isso reduz o vocabulário e garante que palavras nunca vistas possam ser quebradas em partes conhecidas (nunca fica preso em OOV).
+
+**BPE (Byte Pair Encoding)** — usado por GPT, Llama, Claude:
+1. Começa com caracteres individuais
+2. Itera mergeando o par mais frequente do corpus
+3. Repete até atingir o tamanho de vocabulário desejado (ex: 50k tokens)
+
+```
+"gatinho" → ["gat", "inho"] → [891, 203]
+"xablau"  → ["x", "ab", "lau"] → [44, 12, 876]   ← palavra rara, quebrada em partes
+```
+
+**WordPiece** — usado por BERT:
+- Mesma ideia, mas o critério de merge é maximizar a log-likelihood do corpus
+- Subwords que não iniciam palavra levam prefixo `##`
+
+```
+"tokenizing" → ["token", "##izing"]
+```
+
+> Cada modelo tem seu próprio vocabulário. Nunca misture o tokenizer de um modelo com os pesos de outro.
+
+Ferramentas para visualizar: https://tiktokenizer.vercel.app · https://platform.openai.com/tokenizer
+
+---
+
+#### Embeddings
+
+O tokenizer produz IDs, mas IDs são números aleatórios sem relação entre si. O embedding converte cada ID em um **vetor** — uma lista de números que representa o significado da palavra.
+
+```
+texto → [tokenizer] → IDs → [embedding] → vetores → transformer
+```
+
+A tabela de embeddings é **aprendida durante o treinamento** (diferente do tokenizer, que é fixo). No início os valores são aleatórios; ao longo do treino o modelo ajusta cada vetor até que palavras com significados parecidos fiquem próximas no espaço vetorial.
+
+```
+"gato"   → [0.2, -0.8, 0.5, ...]
+"felino" → [0.3, -0.7, 0.4, ...]  ← próximo
+"carro"  → [0.9,  0.4, -0.3, ...]  ← distante
+```
+
+**Propriedade clássica:**
+```
+vetor("rei") - vetor("homem") + vetor("mulher") ≈ vetor("rainha")
+```
+
+Dimensões típicas:
+
+| Modelo | Dimensão |
+|---|---|
+| BERT base | 768 |
+| GPT-2 | 768 |
+| GPT-3 | 12.288 |
+| Llama 2 7B | 4.096 |
+
+Ferramenta para visualizar: https://projector.tensorflow.org
+
+---
+
+#### Self-attention e Multi-head attention
+
+O embedding trata cada token isoladamente. A atenção resolve isso: cada token olha para todos os outros e decide o quanto cada um importa para ele.
+
+**Self-attention:**
+
+Cada token gera 3 vetores a partir do seu embedding:
+- **Q (Query)** — "o que estou procurando?"
+- **K (Key)** — "o que tenho a oferecer?"
+- **V (Value)** — "o que contribuo se for escolhido?"
+
+A atenção entre dois tokens é o produto `Q · K`. Resultado alto = muito atenção. O vetor do token é atualizado com a soma ponderada dos Vs de todos os outros tokens.
+
+```
+"o gato que estava com fome comeu o rato"
+
+ao processar "comeu":
+- "gato"  → peso alto (quem comeu)
+- "rato"  → peso alto (o que foi comido)
+- "o"     → peso baixo
+```
+
+**Multi-head attention:**
+
+Roda várias self-attentions em paralelo, cada uma com seus próprios pesos Q, K, V. Cada "head" aprende a focar em um tipo de relação diferente:
+
+```
+head 1 → relações sintáticas
+head 2 → relações semânticas
+head 3 → correferência (quem fez o quê)
+```
+
+No final os resultados são concatenados e combinados.
+
+---
+
+#### Context window
+
+O limite de tokens que o modelo consegue "ver" ao mesmo tempo. O custo da atenção cresce quadraticamente — dobrar o contexto quadruplica o custo.
+
+| Modelo | Janela |
+|---|---|
+| GPT-3.5 | 4.096 tokens |
+| GPT-4 | 128.000 tokens |
+| Claude 3.5 | 200.000 tokens |
+| Gemini 1.5 | 1.000.000 tokens |
+
+Quando o contexto estoura, o que ficou fora da janela simplesmente não existe para o modelo.
+
+**Estratégias para lidar com contextos longos:**
+
+| Técnica | Como funciona | Limitação |
+|---|---|---|
+| Sliding window | Desliza uma janela pelo texto | Perde relações entre partes distantes |
+| Sumarização | Resume o histórico antigo | Perde detalhes |
+| RAG | Busca só os trechos relevantes num banco externo | Depende da qualidade da busca |
+| RoPE / ALiBi | Encodings posicionais que generalizam para contextos maiores | Complexidade de implementação |
+
+Na prática os sistemas combinam as três primeiras.
 
 ### Referências do dia
 - Artigo "Attention Is All You Need": https://arxiv.org/abs/1706.03762
 - Visualização de atenção: https://jalammar.github.io/illustrated-transformer/
+- Tokenizer interativo: https://tiktokenizer.vercel.app
+- Visualização de embeddings: https://projector.tensorflow.org
 
 ---
 
